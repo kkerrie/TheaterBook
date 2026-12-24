@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TheaterBook — билеты в театр</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header class="topbar">
+        <a class="brand" href="#">THEATER<span>BOOK</span></a>
+        <div id="toolbar" class="toolbar" hidden>
+            <span id="account"></span>
+            <button id="showCart" class="light-button">Корзина</button>
+            <button id="showOrders" class="light-button" hidden>Заказы</button>
+            <button id="logout" class="light-button">Выйти</button>
+        </div>
+    </header>
+
+    <main>
+        <section id="loginPage" class="login-card">
+            <p class="eyebrow">ВАШ ВЕЧЕР НАЧИНАЕТСЯ ЗДЕСЬ</p>
+            <h1>Добро пожаловать<br>в TheaterBook</h1>
+            <p class="muted">Войдите, чтобы выбрать спектакль и забронировать места.</p>
+            <form id="loginForm">
+                <label for="login">Логин</label>
+                <input id="login" autocomplete="username" placeholder="Введите логин" required>
+                <label for="password">Пароль</label>
+                <input id="password" type="password" autocomplete="current-password" placeholder="Введите пароль" required>
+                <button type="submit" class="primary">Войти</button>
+                <p id="loginError" class="error" role="alert"></p>
+            </form>
+        </section>
+
+        <section id="mainPage" hidden>
+            <div class="hero">
+                <p class="eyebrow">ТЕАТРАЛЬНАЯ АФИША</p>
+                <h1>Выберите спектакль<br>для особенного вечера</h1>
+                <p>Лучшие постановки и удобное бронирование билетов.</p>
+            </div>
+            <div class="section-heading">
+                <div><p class="eyebrow">THEATERBOOK</p><h2>Афиша спектаклей</h2></div>
+                <button id="newPerformance" class="primary" hidden>Добавить спектакль</button>
+            </div>
+            <p id="notice" role="status"></p>
+            <div class="filters">
+                <input type="search" id="search" placeholder="Поиск по названию или жанру">
+                <select id="genre"><option value="">Все жанры</option></select>
+                <select id="sort"><option value="title">По названию</option><option value="title_desc">Название: Я–А</option><option value="duration">По длительности</option><option value="duration_desc">Длительность: по убыванию</option></select>
+                <button id="searchButton" class="primary">Найти</button>
+            </div>
+            <div id="performances" class="performance-grid"></div>
+        </section>
+
+        <section id="bookingPage" class="panel" hidden>
+            <button class="back" id="bookingBack">← Назад к афише</button>
+            <p class="eyebrow">БРОНИРОВАНИЕ</p><h2 id="bookingTitle">Выбор сеанса</h2>
+            <label for="screening">Дата, время и зал</label><select id="screening"></select>
+            <h3>Выберите место</h3><div class="stage">СЦЕНА</div>
+            <div id="seats" class="seats"></div>
+            <p id="seatInfo" class="muted">Свободные места отмечены светлым цветом.</p>
+            <p id="bookingError" class="error" role="alert"></p>
+            <button id="addToCart" class="primary" disabled>Добавить выбранное место в корзину</button>
+        </section>
+
+        <section id="cartPage" class="panel" hidden>
+            <button id="cartBack" class="back">← Назад к афише</button>
+            <p class="eyebrow">ВАШ ВЫБОР</p><h2>Корзина</h2>
+            <p id="cartStatus" role="status"></p><div id="cartList"></div>
+            <p id="cartTotal" class="total"></p>
+            <button id="checkout" class="primary" hidden>Оформить заказ</button>
+        </section>
+
+        <section id="orderPage" class="panel" hidden>
+            <button id="closeOrders" class="back">← В каталог</button>
+            <p class="eyebrow">ИСТОРИЯ ПОКУПОК</p><h2>Заказы</h2>
+            <p id="ordersStatus" role="status"></p><div id="ordersList"></div>
+        </section>
+
+        <section id="editPage" class="panel form-panel" hidden>
+            <button id="editBack" class="back">← Назад</button>
+            <p class="eyebrow">УПРАВЛЕНИЕ АФИШЕЙ</p><h2 id="editHeading">Новый спектакль</h2>
+            <form id="performanceForm">
+                <label for="editTitle">Название</label><input id="editTitle" maxlength="200" required>
+                <label for="editGenre">Жанр</label><input id="editGenre" maxlength="100" required>
+                <label for="editDuration">Длительность, минут</label><input id="editDuration" type="number" min="1" max="600" required>
+                <button class="primary" type="submit">Сохранить</button>
+                <p id="editError" class="error" role="alert"></p>
+            </form>
+        </section>
+    </main>
+    <footer>THEATERBOOK · СИСТЕМА БРОНИРОВАНИЯ БИЛЕТОВ</footer>
+    <script src="script.js"></script>
+</body>
+</html>
