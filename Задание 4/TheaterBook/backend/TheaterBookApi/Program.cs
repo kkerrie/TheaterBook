@@ -127,11 +127,129 @@ app.MapGet("/genres", async () =>
     var genres = new List<string>();
     await using var db = new SqlConnection(connectionString);
     await db.OpenAsync();
-    await using var cmd = new SqlCommand("SELECT DISTINCT Genre FROM dbo.Performances ORDER BY Genre", db);
+    await using var cmd = new SqlCommand("SELECT Name FROM dbo.Genres ORDER BY Name", db);
     await using var r = await cmd.ExecuteReaderAsync();
     while (await r.ReadAsync()) genres.Add(r.GetString(0));
     return Results.Ok(genres);
 });
+
+app.MapPost("/genres", async (NameRequest request, ClaimsPrincipal user) =>
+{
+    if (!user.IsInRole("admin")) return Results.Forbid();
+    string name = request.Name?.Trim() ?? "";
+    if (name.Length is < 2 or > 100) return Results.BadRequest("Название жанра должно содержать от 2 до 100 символов.");
+    await using var db = new SqlConnection(connectionString);
+    await db.OpenAsync();
+    await using var check = new SqlCommand("SELECT COUNT(*) FROM dbo.Genres WHERE Name=@name", db);
+    check.Parameters.AddWithValue("@name", name);
+    if (Convert.ToInt32(await check.ExecuteScalarAsync()) > 0)
+        return Results.Conflict("Такой жанр уже существует.");
+
+    await using var cmd = new SqlCommand("INSERT INTO dbo.Genres(Name) VALUES(@name)", db);
+    cmd.Parameters.AddWithValue("@name", name);
+    await cmd.ExecuteNonQueryAsync();
+    return Results.Ok(name);
+}).RequireAuthorization();
+
+app.MapGet("/halls", async () =>
+{
+    var halls = new List<object>();
+    await using var db = new SqlConnection(connectionString);
+    await db.OpenAsync();
+    await using var cmd = new SqlCommand("SELECT Id,Name,Capacity FROM dbo.Halls ORDER BY Name", db);
+    await using var r = await cmd.ExecuteReaderAsync();
+    while (await r.ReadAsync()) halls.Add(new { id=r.GetInt32(0), name=r.GetString(1), capacity=r.GetInt32(2) });
+    return Results.Ok(halls);
+});
+
+app.MapPost("/halls", async (HallRequest request, ClaimsPrincipal user) =>
+{
+    if (!user.IsInRole("admin")) return Results.Forbid();
+    string name = request.Name?.Trim() ?? "";
+    if (name.Length is < 2 or > 120 || request.Capacity is < 1 or > 1000)
+        return Results.BadRequest("Укажите название зала и количество мест от 1 до 1000.");
+    await using var db = new SqlConnection(connectionString);
+    await db.OpenAsync();
+    await using var tx = await db.BeginTransactionAsync();
+    await using var check = new SqlCommand("SELECT Id FROM dbo.Halls WHERE Name=@name", db, (SqlTransaction)tx);
+    check.Parameters.AddWithValue("@name", name);
+    if (await check.ExecuteScalarAsync() is not null) return Results.Conflict("Зал с таким названием уже существует.");
+    await using var hallCmd = new SqlCommand("INSERT INTO dbo.Halls(Name,Capacity) OUTPUT INSERTED.Id VALUES(@name,@capacity)", db, (SqlTransaction)tx);
+    hallCmd.Parameters.AddWithValue("@name", name);
+    hallCmd.Parameters.AddWithValue("@capacity", request.Capacity);
+    int hallId = Convert.ToInt32(await hallCmd.ExecuteScalarAsync());
+    await using var seatCmd = new SqlCommand(@"DECLARE @category int=(SELECT TOP 1 Id FROM dbo.SeatCategories ORDER BY Id);
+        IF @category IS NULL THROW 51000, 'Не найдена категория мест.', 1;
+        INSERT INTO dbo.Seats(HallId,SeatCategoryId,RowNumber,SeatNumber)
+        SELECT @hall,@category,1,n FROM (SELECT TOP (@capacity) ROW_NUMBER() OVER(ORDER BY (SELECT NULL)) AS n FROM sys.all_objects) x;", db, (SqlTransaction)tx);
+    seatCmd.Parameters.AddWithValue("@hall", hallId);
+    seatCmd.Parameters.AddWithValue("@capacity", request.Capacity);
+    await seatCmd.ExecuteNonQueryAsync();
+    await tx.CommitAsync();
+    return Results.Ok(new { id=hallId, name, capacity=request.Capacity });
+}).RequireAuthorization();
+
+// Изменение зала доступно только администратору. Вместимость можно менять,
+// пока у зала нет сеансов: в этом случае места безопасно пересоздаются.
+app.MapPut("/halls/{id:int}", async (int id, HallRequest request, ClaimsPrincipal user) =>
+{
+    if (!user.IsInRole("admin")) return Results.Forbid();
+    string name = request.Name?.Trim() ?? "";
+    if (name.Length is < 2 or > 120 || request.Capacity is < 1 or > 1000)
+        return Results.BadRequest("Укажите название зала и количество мест от 1 до 1000.");
+    await using var db = new SqlConnection(connectionString);
+    await db.OpenAsync();
+    await using var tx = await db.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+    await using (var check = new SqlCommand("SELECT COUNT(*) FROM dbo.Halls WHERE Name=@name AND Id<>@id", db, (SqlTransaction)tx))
+    {
+        check.Parameters.AddWithValue("@name", name); check.Parameters.AddWithValue("@id", id);
+        if (Convert.ToInt32(await check.ExecuteScalarAsync()) > 0) return Results.Conflict("Зал с таким названием уже существует.");
+    }
+    await using (var exists = new SqlCommand("SELECT COUNT(*) FROM dbo.Halls WHERE Id=@id", db, (SqlTransaction)tx))
+    {
+        exists.Parameters.AddWithValue("@id", id);
+        if (Convert.ToInt32(await exists.ExecuteScalarAsync()) == 0) return Results.NotFound("Зал не найден.");
+    }
+    await using (var usage = new SqlCommand("SELECT COUNT(*) FROM dbo.Screenings WHERE HallId=@id", db, (SqlTransaction)tx))
+    {
+        usage.Parameters.AddWithValue("@id", id);
+        if (Convert.ToInt32(await usage.ExecuteScalarAsync()) > 0) return Results.Conflict("Нельзя менять вместимость зала, пока у него есть сеансы. Сначала удалите сеансы.");
+    }
+    await using (var seats = new SqlCommand("DELETE FROM dbo.Seats WHERE HallId=@id", db, (SqlTransaction)tx))
+    { seats.Parameters.AddWithValue("@id", id); await seats.ExecuteNonQueryAsync(); }
+    await using (var update = new SqlCommand("UPDATE dbo.Halls SET Name=@name,Capacity=@capacity WHERE Id=@id", db, (SqlTransaction)tx))
+    {
+        update.Parameters.AddWithValue("@name", name); update.Parameters.AddWithValue("@capacity", request.Capacity); update.Parameters.AddWithValue("@id", id);
+        await update.ExecuteNonQueryAsync();
+    }
+    await using (var createSeats = new SqlCommand(@"DECLARE @category int=(SELECT TOP 1 Id FROM dbo.SeatCategories ORDER BY Id);
+        IF @category IS NULL THROW 51000, 'Не найдена категория мест.', 1;
+        INSERT INTO dbo.Seats(HallId,SeatCategoryId,RowNumber,SeatNumber)
+        SELECT @hall,@category,1,n FROM (SELECT TOP (@capacity) ROW_NUMBER() OVER(ORDER BY (SELECT NULL)) AS n FROM sys.all_objects) x;", db, (SqlTransaction)tx))
+    { createSeats.Parameters.AddWithValue("@hall", id); createSeats.Parameters.AddWithValue("@capacity", request.Capacity); await createSeats.ExecuteNonQueryAsync(); }
+    await tx.CommitAsync();
+    return Results.Ok("Данные зала изменены.");
+}).RequireAuthorization();
+
+app.MapDelete("/halls/{id:int}", async (int id, ClaimsPrincipal user) =>
+{
+    if (!user.IsInRole("admin")) return Results.Forbid();
+    await using var db = new SqlConnection(connectionString);
+    await db.OpenAsync();
+    await using var tx = await db.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+    await using (var check = new SqlCommand("SELECT COUNT(*) FROM dbo.Screenings WHERE HallId=@id", db, (SqlTransaction)tx))
+    {
+        check.Parameters.AddWithValue("@id", id);
+        if (Convert.ToInt32(await check.ExecuteScalarAsync()) > 0) return Results.Conflict("Нельзя удалить зал, пока к нему привязаны сеансы. Сначала удалите эти сеансы.");
+    }
+    await using (var seats = new SqlCommand("DELETE FROM dbo.Seats WHERE HallId=@id", db, (SqlTransaction)tx))
+    { seats.Parameters.AddWithValue("@id", id); await seats.ExecuteNonQueryAsync(); }
+    await using var hall = new SqlCommand("DELETE FROM dbo.Halls WHERE Id=@id", db, (SqlTransaction)tx);
+    hall.Parameters.AddWithValue("@id", id);
+    if (await hall.ExecuteNonQueryAsync() == 0) return Results.NotFound("Зал не найден.");
+    await tx.CommitAsync();
+    return Results.Ok("Зал удалён.");
+}).RequireAuthorization();
 
 app.MapGet("/performances/{id:int}/screenings", async (int id) =>
 {
@@ -146,6 +264,27 @@ app.MapGet("/performances/{id:int}/screenings", async (int id) =>
     while (await r.ReadAsync()) rows.Add(new { id=r.GetInt32(0), start=r.GetDateTime(1).ToString("yyyy-MM-ddTHH:mm"), hall=r.GetString(2) });
     return Results.Ok(rows);
 });
+
+app.MapDelete("/screenings/{id:int}", async (int id, ClaimsPrincipal user) =>
+{
+    if (!user.IsInRole("admin")) return Results.Forbid();
+    await using var db = new SqlConnection(connectionString);
+    await db.OpenAsync();
+    await using var tx = await db.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+    await using (var bookings = new SqlCommand("SELECT COUNT(*) FROM dbo.Bookings WHERE ScreeningId=@id", db, (SqlTransaction)tx))
+    {
+        bookings.Parameters.AddWithValue("@id", id);
+        if (Convert.ToInt32(await bookings.ExecuteScalarAsync()) > 0)
+            return Results.Conflict("Нельзя удалить сеанс: на него уже оформлены бронирования.");
+    }
+    await using (var cart = new SqlCommand("DELETE FROM dbo.CartItems WHERE ScreeningId=@id", db, (SqlTransaction)tx))
+    { cart.Parameters.AddWithValue("@id", id); await cart.ExecuteNonQueryAsync(); }
+    await using var cmd = new SqlCommand("DELETE FROM dbo.Screenings WHERE Id=@id", db, (SqlTransaction)tx);
+    cmd.Parameters.AddWithValue("@id", id);
+    if (await cmd.ExecuteNonQueryAsync() == 0) return Results.NotFound("Сеанс не найден.");
+    await tx.CommitAsync();
+    return Results.Ok("Сеанс удалён.");
+}).RequireAuthorization();
 
 app.MapGet("/screenings/{id:int}/seats", async (int id) =>
 {
@@ -320,12 +459,12 @@ app.MapPost("/performances", async (PerformanceRequest request, ClaimsPrincipal 
     if (!Validation.CheckPerformance(request.Title, request.Genre, request.Duration)) return Results.BadRequest("Проверьте название, жанр и длительность.");
     await using var db = new SqlConnection(connectionString);
     await db.OpenAsync();
-    await using var cmd = new SqlCommand("INSERT INTO dbo.Performances(Title,Genre,DurationMinutes) VALUES(@title,@genre,@duration)", db);
+    await using var cmd = new SqlCommand("INSERT INTO dbo.Performances(Title,Genre,DurationMinutes) OUTPUT INSERTED.Id VALUES(@title,@genre,@duration)", db);
     cmd.Parameters.AddWithValue("@title", request.Title.Trim());
     cmd.Parameters.AddWithValue("@genre", request.Genre.Trim());
     cmd.Parameters.AddWithValue("@duration", request.Duration);
-    await cmd.ExecuteNonQueryAsync();
-    return Results.Ok("Спектакль добавлен.");
+    int id = Convert.ToInt32(await cmd.ExecuteScalarAsync());
+    return Results.Ok(new { id, message = "Спектакль добавлен." });
 }).RequireAuthorization();
 
 app.MapPut("/performances/{id:int}", async (int id, PerformanceRequest request, ClaimsPrincipal user) =>
@@ -363,4 +502,6 @@ public record LoginRequest(string Login, string Password);
 public record CartRequest(int ScreeningId, int SeatId);
 public record OrderStatusRequest(string Status);
 public record PerformanceRequest(string Title, string Genre, int Duration);
+public record NameRequest(string Name);
+public record HallRequest(string Name, int Capacity);
 public record ScreeningRequest(int PerformanceId, int HallId, DateTime StartTime);

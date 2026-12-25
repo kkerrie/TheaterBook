@@ -20,7 +20,7 @@ async function request(url, options = {}) {
 }
 
 function showPage(id) {
-    ["loginPage", "mainPage", "bookingPage", "cartPage", "orderPage", "editPage"].forEach(page => {
+    ["loginPage", "mainPage", "bookingPage", "cartPage", "orderPage", "hallPage", "editPage"].forEach(page => {
         el(page).hidden = page !== id;
     });
 }
@@ -37,8 +37,10 @@ el("loginForm").onsubmit = async event => {
         el("account").textContent = currentUser.login;
         el("showOrders").hidden = !["manager", "admin"].includes(currentUser.role);
         el("newPerformance").hidden = currentUser.role !== "admin";
+        el("manageHalls").hidden = currentUser.role !== "admin";
         showPage("mainPage");
         await loadGenres();
+        if (currentUser.role === "admin") await loadHalls();
         await loadPerformances();
     } catch (error) { el("loginError").textContent = error.message; }
 };
@@ -46,7 +48,18 @@ el("loginForm").onsubmit = async event => {
 async function loadGenres() {
     const genres = await request("/genres");
     el("genre").replaceChildren(new Option("Все жанры", ""));
-    genres.forEach(genre => el("genre").add(new Option(genre, genre)));
+    el("editGenre").replaceChildren(new Option("Выберите жанр", ""));
+    genres.forEach(genre => {
+        el("genre").add(new Option(genre, genre));
+        el("editGenre").add(new Option(genre, genre));
+    });
+}
+
+async function loadHalls(selectedId = "") {
+    const halls = await request("/halls");
+    el("editHall").replaceChildren(new Option("Не выбирать зал", ""));
+    halls.forEach(hall => el("editHall").add(new Option(`${hall.name} · ${hall.capacity} мест`, hall.id)));
+    if (selectedId) el("editHall").value = String(selectedId);
 }
 
 async function loadPerformances() {
@@ -88,7 +101,23 @@ async function openBooking(performance) {
     showPage("bookingPage");
     const screenings = await request(`/performances/${performance.id}/screenings`);
     el("screening").replaceChildren();
-    screenings.forEach(s => el("screening").add(new Option(`${s.start.replace("T", " ")} · ${s.hall}`, s.id)));
+    const adminActions = el("screeningAdminActions");
+    adminActions.replaceChildren();
+    adminActions.hidden = currentUser.role !== "admin" || screenings.length === 0;
+    screenings.forEach(s => {
+        el("screening").add(new Option(`${s.start.replace("T", " ")} · ${s.hall}`, s.id));
+        if (currentUser.role === "admin") {
+            const row = document.createElement("div"); row.className = "admin-row";
+            const label = document.createElement("span"); label.textContent = `${s.start.replace("T", " ")} · ${s.hall}`;
+            const remove = document.createElement("button"); remove.className = "danger-button"; remove.textContent = "Удалить сеанс";
+            remove.onclick = async () => {
+                if (!confirm(`Удалить сеанс ${s.start.replace("T", " ")} в зале «${s.hall}»?`)) return;
+                try { await request(`/screenings/${s.id}`, { method: "DELETE" }); await openBooking(performance); }
+                catch (error) { el("bookingError").textContent = error.message; }
+            };
+            row.append(label, remove); adminActions.append(row);
+        }
+    });
     if (!screenings.length) {
         el("bookingError").textContent = "Для этого спектакля пока нет будущих сеансов.";
         el("seats").replaceChildren();
@@ -211,6 +240,46 @@ async function loadOrders() {
 el("showOrders").onclick = loadOrders;
 el("closeOrders").onclick = () => showPage("mainPage");
 
+async function loadHallManagement() {
+    showPage("hallPage");
+    el("hallStatus").textContent = "Загрузка…";
+    el("hallList").replaceChildren();
+    try {
+        const halls = await request("/halls");
+        el("hallStatus").textContent = halls.length ? "" : "Залов пока нет.";
+        halls.forEach(hall => {
+            const row = document.createElement("article"); row.className = "admin-row hall-row";
+            const info = document.createElement("div");
+            const title = document.createElement("strong"); title.textContent = hall.name;
+            const capacity = document.createElement("p"); capacity.textContent = `${hall.capacity} мест`;
+            info.append(title, capacity);
+            const actions = document.createElement("div"); actions.className = "admin-actions";
+            const edit = document.createElement("button"); edit.className = "light-button"; edit.textContent = "Изменить";
+            edit.onclick = async () => {
+                const name = prompt("Название зала:", hall.name);
+                if (name === null) return;
+                const rawCapacity = prompt("Количество мест:", String(hall.capacity));
+                if (rawCapacity === null) return;
+                const newCapacity = Number(rawCapacity);
+                try {
+                    await request(`/halls/${hall.id}`, { method: "PUT", headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ name: name.trim(), capacity: newCapacity }) });
+                    await loadHallManagement();
+                } catch (error) { el("hallStatus").textContent = error.message; }
+            };
+            const remove = document.createElement("button"); remove.className = "danger-button"; remove.textContent = "Удалить";
+            remove.onclick = async () => {
+                if (!confirm(`Удалить зал «${hall.name}»?`)) return;
+                try { await request(`/halls/${hall.id}`, { method: "DELETE" }); await loadHallManagement(); }
+                catch (error) { el("hallStatus").textContent = error.message; }
+            };
+            actions.append(edit, remove); row.append(info, actions); el("hallList").append(row);
+        });
+    } catch (error) { el("hallStatus").textContent = error.message; }
+}
+el("manageHalls").onclick = loadHallManagement;
+el("hallBack").onclick = () => { showPage("mainPage"); loadPerformances().catch(showNotice); };
+
 function openEdit(item = null) {
     editingPerformance = item;
     el("editHeading").textContent = item ? "Изменение спектакля" : "Добавление спектакля";
@@ -218,18 +287,60 @@ function openEdit(item = null) {
     el("editGenre").value = item?.genre || "";
     el("editDuration").value = item?.duration || "";
     el("editError").textContent = "";
+    el("newGenreBox").hidden = true;
+    el("newHallBox").hidden = true;
+    el("firstScreeningBox").hidden = !!item;
+    el("editScreeningTime").value = "";
+    if (!item) loadHalls().catch(error => el("editError").textContent = error.message);
     showPage("editPage");
 }
 el("newPerformance").onclick = () => openEdit();
 el("editBack").onclick = () => showPage("mainPage");
+el("showNewGenre").onclick = () => { el("newGenreBox").hidden = !el("newGenreBox").hidden; el("newGenreName").focus(); };
+el("addGenre").onclick = async () => {
+    const name = el("newGenreName").value.trim();
+    el("editError").textContent = "";
+    if (name.length < 2) { el("editError").textContent = "Введите название жанра (минимум 2 символа)."; return; }
+    try {
+        const saved = await request("/genres", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+        await loadGenres();
+        el("editGenre").value = saved;
+        el("newGenreName").value = "";
+        el("newGenreBox").hidden = true;
+    } catch (error) { el("editError").textContent = error.message; }
+};
+el("showNewHall").onclick = () => { el("newHallBox").hidden = !el("newHallBox").hidden; el("newHallName").focus(); };
+el("addHall").onclick = async () => {
+    const name = el("newHallName").value.trim();
+    const capacity = Number(el("newHallCapacity").value);
+    el("editError").textContent = "";
+    if (name.length < 2 || !Number.isInteger(capacity) || capacity < 1 || capacity > 1000) {
+        el("editError").textContent = "Укажите название зала и количество мест от 1 до 1000.";
+        return;
+    }
+    try {
+        const hall = await request("/halls", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, capacity }) });
+        await loadHalls(hall.id);
+        el("newHallName").value = "";
+        el("newHallCapacity").value = "";
+        el("newHallBox").hidden = true;
+    } catch (error) { el("editError").textContent = error.message; }
+};
 el("performanceForm").onsubmit = async event => {
     event.preventDefault();
     const data = { title: el("editTitle").value.trim(), genre: el("editGenre").value.trim(), duration: Number(el("editDuration").value) };
     try {
-        await request(editingPerformance ? `/performances/${editingPerformance.id}` : "/performances", {
+        if (!editingPerformance && Boolean(el("editHall").value) !== Boolean(el("editScreeningTime").value)) {
+            throw new Error("Чтобы создать первый сеанс, выберите и зал, и дату со временем.");
+        }
+        const result = await request(editingPerformance ? `/performances/${editingPerformance.id}` : "/performances", {
             method: editingPerformance ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data)
         });
-        showPage("mainPage"); await loadPerformances(); el("notice").textContent = "Изменения сохранены.";
+        if (!editingPerformance && el("editHall").value && el("editScreeningTime").value) {
+            const added = await request("/screenings", { method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ performanceId: result.id, hallId: Number(el("editHall").value), startTime: new Date(el("editScreeningTime").value).toISOString() }) });
+        }
+        showPage("mainPage"); await loadGenres(); await loadPerformances(); el("notice").textContent = "Изменения сохранены.";
     } catch (error) { el("editError").textContent = error.message; }
 };
 

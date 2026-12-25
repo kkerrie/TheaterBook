@@ -40,7 +40,7 @@
             </div>
             <div class="section-heading">
                 <div><p class="eyebrow">THEATERBOOK</p><h2>Афиша спектаклей</h2></div>
-                <button id="newPerformance" class="primary" hidden>Добавить спектакль</button>
+                <div class="admin-actions"><button id="manageHalls" class="light-button" hidden>Управление залами</button><button id="newPerformance" class="primary" hidden>Добавить спектакль</button></div>
             </div>
             <p id="notice" role="status"></p>
             <div class="filters">
@@ -56,6 +56,7 @@
             <button class="back" id="bookingBack">← Назад к афише</button>
             <p class="eyebrow">БРОНИРОВАНИЕ</p><h2 id="bookingTitle">Выбор сеанса</h2>
             <label for="screening">Дата, время и зал</label><select id="screening"></select>
+            <div id="screeningAdminActions" class="admin-list" hidden></div>
             <h3>Выберите место</h3><div class="stage">СЦЕНА</div>
             <div id="seats" class="seats"></div>
             <p id="seatInfo" class="muted">Свободные места отмечены светлым цветом.</p>
@@ -77,13 +78,41 @@
             <p id="ordersStatus" role="status"></p><div id="ordersList"></div>
         </section>
 
+        <section id="hallPage" class="panel form-panel" hidden>
+            <button id="hallBack" class="back">← Назад к афише</button>
+            <p class="eyebrow">УПРАВЛЕНИЕ ЗАЛАМИ</p><h2>Залы театра</h2>
+            <p id="hallStatus" role="status"></p><div id="hallList" class="admin-list"></div>
+        </section>
+
         <section id="editPage" class="panel form-panel" hidden>
             <button id="editBack" class="back">← Назад</button>
             <p class="eyebrow">УПРАВЛЕНИЕ АФИШЕЙ</p><h2 id="editHeading">Новый спектакль</h2>
             <form id="performanceForm">
                 <label for="editTitle">Название</label><input id="editTitle" maxlength="200" required>
-                <label for="editGenre">Жанр</label><input id="editGenre" maxlength="100" required>
+                <label for="editGenre">Жанр</label>
+                <div class="inline-field"><select id="editGenre" required><option value="">Выберите жанр</option></select><button id="showNewGenre" class="light-button" type="button">＋ Новый</button></div>
+                <div id="newGenreBox" class="inline-create" hidden>
+                    <label for="newGenreName">Название нового жанра</label>
+                    <div class="inline-field">
+                        <input id="newGenreName" maxlength="100" placeholder="Например, Комедия">
+                        <button id="addGenre" class="primary" type="button">Добавить</button>
+                    </div>
+                </div>
                 <label for="editDuration">Длительность, минут</label><input id="editDuration" type="number" min="1" max="600" required>
+                <div id="firstScreeningBox">
+                    <label for="editHall">Зал для первого сеанса</label>
+                    <div class="inline-field"><select id="editHall"><option value="">Не выбирать зал</option></select><button id="showNewHall" class="light-button" type="button">＋ Новый</button></div>
+                    <div id="newHallBox" class="inline-create" hidden>
+                        <label for="newHallName">Название нового зала</label>
+                        <input id="newHallName" maxlength="120" placeholder="Например, Большой зал">
+                        <label for="newHallCapacity">Количество мест</label>
+                        <input id="newHallCapacity" type="number" min="1" max="1000" placeholder="Например, 120">
+                        <button id="addHall" class="primary" type="button">Добавить зал</button>
+                    </div>
+                    <label for="editScreeningTime">Дата и время первого сеанса (необязательно)</label>
+                    <input id="editScreeningTime" type="datetime-local">
+                    <p class="muted">Если выбрать зал и дату, первый сеанс будет создан автоматически.</p>
+                </div>
                 <button class="primary" type="submit">Сохранить</button>
                 <p id="editError" class="error" role="alert"></p>
             </form>
